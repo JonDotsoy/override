@@ -87,6 +87,8 @@ export type TraceStep =
       operand: unknown;
       from: unknown;
       to: unknown;
+      /** `true` si la operación venía declarada en el valor (`{ "override": 90 }`). */
+      inline?: boolean;
     }
   | { step: "reducer"; key: string; when: Record<string, string>; index: number; operand: unknown; from: unknown; to: unknown }
   | { step: "customization"; dimension: string; chosen: string[] };
@@ -140,6 +142,20 @@ const NAME_OF = new Map<Function, Exclude<Operation, "customize">>(
 const PHASE_OF: Record<string, number> = { override: 1, replace: 1, multiply: 2, divide: 2, sum: 3, subtract: 3 };
 const phaseOf = (r: Function) => PHASE_OF[NAME_OF.get(r) ?? ""] ?? 4;
 
+
+const INLINE_OPS = Object.keys(behaviors) as (keyof typeof behaviors)[];
+
+/**
+ * Operación declarada en el valor: `{ "sum": 30 }`, `{ "override": 90 }`. Es un objeto con
+ * exactamente una clave y esa clave es una operación estándar. Para guardar un objeto literal
+ * con esa forma se envuelve: `{ "override": { "sum": 30 } }`.
+ */
+function inlineOperation(v: unknown): { op: keyof typeof behaviors; operand: unknown } | undefined {
+  if (!isObj(v)) return undefined;
+  const keys = Object.keys(v);
+  const op = keys[0] as keyof typeof behaviors;
+  return keys.length === 1 && INLINE_OPS.includes(op) ? { op, operand: v[op] } : undefined;
+}
 
 const OFF = new Set(["0", "false", "off", "no"]);
 
@@ -235,6 +251,7 @@ export function override(entity: Entity, behavior: Behavior, picked: Selection =
   for (const phase of [1, 2, 3, 4]) {
     for (const { ov, index } of phase === 1 ? bySpecificity : matched) {
       for (const [k, v] of Object.entries(ov.values)) {
+        if (inlineOperation(v)) continue;
         const reduce = operationFor(entity, behavior, ov, k, v);
         if (phaseOf(reduce) !== phase) continue;
         const from = phase === 1 ? structuredClone(values[k]) : values[k];
@@ -242,6 +259,18 @@ export function override(entity: Entity, behavior: Behavior, picked: Selection =
         const step = NAME_OF.get(reduce) ?? "reducer";
         emit({ step, key: k, when: ov.when, index, operand: v, from, to: phase === 1 ? structuredClone(values[k]) : values[k] } as TraceStep);
       }
+    }
+  }
+
+  // Fase 5: operaciones declaradas en el valor. Corren al final, de menos a más condiciones,
+  // y mandan sobre lo que hayan hecho las dimensiones.
+  for (const { ov, index } of bySpecificity) {
+    for (const [k, v] of Object.entries(ov.values)) {
+      const inline = inlineOperation(v);
+      if (!inline) continue;
+      const from = structuredClone(values[k]);
+      values[k] = behaviors[inline.op](values[k], inline.operand, { key: k, when: ov.when });
+      emit({ step: inline.op, key: k, when: ov.when, index, operand: inline.operand, from, to: structuredClone(values[k]), inline: true } as TraceStep);
     }
   }
 

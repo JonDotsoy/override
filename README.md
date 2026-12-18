@@ -273,7 +273,7 @@ Cada clave de `values` se aplica con una operación, que sale de las dimensiones
 
 ### Paso 5: aplicar por fases
 
-Los valores se aplican en tres fases, siempre en este orden:
+Los valores se aplican en fases, siempre en este orden (las operaciones declaradas en el valor corren después, ver más abajo):
 
 | Fase | Operaciones | Orden dentro de la fase |
 | --- | --- | --- |
@@ -282,6 +282,19 @@ Los valores se aplican en tres fases, siempre en este orden:
 | 3 | `sum`, `subtract` | Orden de la lista `overrides`. |
 
 Primero se fija el valor base, luego se escala y al final se suman los agregados. Así, un tamaño doble multiplica el precio base, pero no los extras que se suman después.
+
+#### Operación declarada en el valor
+
+Un valor puede traer su propia operación: un objeto con **una sola clave** que sea una operación estándar (`override`, `replace`, `sum`, `subtract`, `multiply`, `divide`).
+
+```json
+{ "when": { "salsa": "x" }, "values": { "price": { "override": 90 } } }
+```
+
+- Una operación declarada **no depende de la dimensión**: la elige quien escribe el override.
+- Corre en una **fase 4**, después de las tres anteriores, de menos a más condiciones (con empate, orden de la lista). Por eso `{ "override": 90 }` fija el valor final aunque otras dimensiones hayan sumado antes: hamburguesa simple 100, con tocino (+30) 130, con tocino y salsa X 90.
+- Para guardar como dato un objeto con esa forma, se envuelve: `{ "replace": { "sum": 1 } }` deja el literal `{ "sum": 1 }`.
+- Sobre valores no numéricos, `sum`, `subtract`, `multiply` y `divide` fallan: son errores del documento.
 
 ### Paso 6: personalización y disponibilidad
 

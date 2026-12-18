@@ -349,3 +349,42 @@ test("override.matchers: son los matchers por nombre y sirven como type", () => 
   const e: any = { kind: "override/entity", id: "l", behavior: "lb", defaults: { t: "hola" }, overrides: [{ when: { idioma: "es" }, values: { t: "ok" } }] };
   assert.equal(override(e, b, { idioma: ["es-CL"] }).values.t, "ok");
 });
+
+// Operaciones declaradas en el valor ({ "override": 90 }).
+const burger = {
+  kind: "override/entity", id: "hamburguesa", behavior: "menu",
+  defaults: { name: "hamburguesa simple", price: 100 },
+  overrides: [
+    { when: { extras: "tocino" }, values: { price: 30, name: "hamburguesa simple + tocino" } },
+    { when: { salsa: "x" }, values: { price: { override: 90 } } },
+  ],
+};
+const menu: any = {
+  kind: "override/behavior", id: "menu",
+  dimensions: [
+    { key: "extras", behavior: "sum", min: 0, max: 1, options: [{ value: "tocino" }] },
+    { key: "salsa", behavior: "customize", min: 0, max: 1, options: [{ value: "x" }] },
+  ],
+};
+
+test("operación declarada: simple, +tocino y +tocino con salsa X fija el precio", () => {
+  assert.equal(resolve(burger, menu, {}).price, 100);
+  assert.equal(resolve(burger, menu, { extras: ["tocino"] }).price, 130);
+  assert.equal(resolve(burger, menu, { extras: ["tocino"], salsa: ["x"] }).price, 90);
+  assert.equal(resolve(burger, menu, { salsa: ["x"] }).price, 90);
+});
+
+test("operación declarada: otras operaciones y trace", () => {
+  const e: any = structuredClone(burger);
+  e.overrides[1].values.price = { sum: 5 };
+  const r = override(e, menu, { extras: ["tocino"], salsa: ["x"] });
+  assert.equal(r.values.price, 135);
+  assert.ok(r.trace.some((t: any) => t.inline && t.step === "sum"));
+});
+
+test("operación declarada: se escapa envolviendo el literal", () => {
+  const e: any = structuredClone(burger);
+  e.defaults.meta = { a: 1 };
+  e.overrides[1].values = { meta: { replace: { sum: 1 } } };
+  assert.deepEqual(resolve(e, menu, { salsa: ["x"] }).meta, { sum: 1 });
+});
