@@ -51,6 +51,27 @@ const EXAMPLES = {
   },
 };
 
+// «Tus documentos»: lo que abriste, arrastraste o recibiste por un enlace.
+// Se guarda en localStorage para que sobreviva a recargar la página.
+const STORE_KEY = "override-demo:propio";
+const custom = loadStored();
+EXAMPLES.propio = {
+  hint: "Tus documentos. Edítalos, arrastra otro archivo encima o usa el editor libre; «Restablecer» vuelve a como los abriste.",
+  docs: () => structuredClone(custom.current ?? custom.original),
+};
+
+function loadStored() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (data?.original?.behavior && data?.original?.entity) return data;
+  } catch {}
+  return { original: null, current: null };
+}
+
+function saveStored() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(custom)); } catch {}
+}
+
 const NUMERIC = new Set(["money", "number", "integer"]);
 // El formato no declara tipos: la página deduce cómo mostrar cada clave por su nombre y su valor.
 const PRICE_KEYS = ["precio", "price"];
@@ -79,11 +100,18 @@ const ui = {
   behaviorError: $("#behavior-error"),
   entityError: $("#entity-error"),
   status: $("#editor-status"),
+  docsStatus: $("#docs-status"),
+  checks: $("#docs-checks"),
+  resultPanel: $("#result-panel"),
+  demo: $("#demo-app"),
+  fileInput: $("#file-input"),
+  propioTab: $('.tabs [data-example="propio"]'),
 };
 
 // ---------- Carga de ejemplos ----------
 
-async function loadExample(name) {
+async function loadExample(name, { fresh = false } = {}) {
+  if (name === "propio" && fresh) custom.current = null;
   state.example = name;
   ui.tabs.forEach((t) => t.setAttribute("aria-selected", String(t.dataset.example === name)));
   const ex = EXAMPLES[name];
@@ -103,6 +131,7 @@ async function loadExample(name) {
   syncPicked();
   writeDocs();
   setStatus("");
+  setDocsStatus("");
 }
 
 async function fetchJson(url) {
@@ -116,6 +145,11 @@ async function fetchJson(url) {
 function writeDocs() {
   ui.behaviorJson.value = JSON.stringify(state.behavior, null, 2);
   ui.entityJson.value = JSON.stringify(state.entity, null, 2);
+  ui.resultPanel.classList.remove("stale");
+  if (state.example === "propio") {
+    custom.current = structuredClone({ behavior: state.behavior, entity: state.entity });
+    saveStored();
+  }
   for (const [area, err] of [[ui.behaviorJson, ui.behaviorError], [ui.entityJson, ui.entityError]]) {
     area.classList.remove("invalid");
     err.textContent = "";
@@ -124,18 +158,111 @@ function writeDocs() {
 }
 
 function readDoc(area, errorEl, kind) {
+  const text = area.value;
+  let doc;
   try {
-    const doc = JSON.parse(area.value);
-    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) throw new Error("debe ser un objeto JSON");
-    if (doc.kind !== kind) throw new Error(`"kind" debe ser "${kind}"`);
-    area.classList.remove("invalid");
-    errorEl.textContent = "";
-    return doc;
+    doc = parseJson(text);
   } catch (e) {
-    area.classList.add("invalid");
-    errorEl.textContent = `JSON inválido: ${e.message}`;
+    showDocError(area, errorEl, `JSON inválido: ${e.message}`, errorPosition(text, e));
     return null;
   }
+  let problem = null;
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) problem = "el documento debe ser un objeto JSON.";
+  else if (doc.kind !== kind) {
+    const other = detectKind(doc);
+    problem = other && other !== kind
+      ? `este documento parece ser ${KIND_NAMES[other]} ("kind": "${other}"). Va en el otro editor.`
+      : `"kind" debe ser "${kind}".`;
+  } else if (kind === "override/behavior" && !Array.isArray(doc.dimensions)) problem = `falta la lista "dimensions".`;
+  if (problem) {
+    showDocError(area, errorEl, `Documento inválido: ${problem}`);
+    return null;
+  }
+  area.classList.remove("invalid");
+  errorEl.textContent = "";
+  return doc;
+}
+
+const KIND_NAMES = { "override/behavior": "un comportamiento", "override/entity": "una entidad" };
+
+/** Acepta JSON con comentarios (jsonc), como en los ejemplos de la documentación. */
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    const stripped = stripComments(text);
+    if (stripped === text) throw e;
+    try { return JSON.parse(stripped); } catch { throw e; }
+  }
+}
+
+function stripComments(text) {
+  // Quita // y /* */ fuera de los strings, y comas finales antes de } o ].
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      out += "\n";
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const chunk = text.slice(i, end === -1 ? text.length : end + 2);
+      out += chunk.replace(/[^\n]/g, " ");
+      i = end === -1 ? text.length : end + 1;
+    } else out += c;
+  }
+  return out.replace(/,(\s*[}\]])/g, " $1");
+}
+
+/** Línea y columna del error de JSON.parse, según lo que diga el navegador. */
+function errorPosition(text, err) {
+  const lc = /line (\d+) column (\d+)/i.exec(err.message);
+  if (lc) {
+    const line = Number(lc[1]);
+    const col = Number(lc[2]);
+    const lines = text.split("\n");
+    const pos = lines.slice(0, line - 1).reduce((n, l) => n + l.length + 1, 0) + col - 1;
+    return { line, col, pos };
+  }
+  const p = /position (\d+)/i.exec(err.message);
+  if (p) {
+    const pos = Number(p[1]);
+    const before = text.slice(0, pos).split("\n");
+    return { line: before.length, col: before.at(-1).length + 1, pos };
+  }
+  return null;
+}
+
+function showDocError(area, errorEl, message, where) {
+  area.classList.add("invalid");
+  errorEl.replaceChildren(message);
+  if (!where) return;
+  errorEl.append(" ");
+  const go = el("button", "", `Ir a la línea ${where.line}, columna ${where.col}`);
+  go.type = "button";
+  go.addEventListener("click", () => {
+    area.focus();
+    area.setSelectionRange(where.pos, Math.min(where.pos + 1, area.value.length));
+    // Lleva la línea del error a la vista dentro del textarea.
+    const lineHeight = parseFloat(getComputedStyle(area).lineHeight) || 18;
+    area.scrollTop = Math.max(0, (where.line - 3) * lineHeight);
+  });
+  errorEl.append(go);
+}
+
+/** Reconoce un documento por su kind o, si falta, por su forma. */
+function detectKind(doc) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  if (doc.kind === "override/behavior" || doc.kind === "override/entity") return doc.kind;
+  if (doc.kind) return null;
+  if (Array.isArray(doc.dimensions)) return "override/behavior";
+  if (doc.defaults || doc.overrides) return "override/entity";
+  return null;
 }
 
 function debounce(fn, ms) {
@@ -146,20 +273,26 @@ function debounce(fn, ms) {
   };
 }
 
-const onBehaviorInput = debounce(() => {
-  const doc = readDoc(ui.behaviorJson, ui.behaviorError, "override/behavior");
-  if (!doc) return;
-  state.behavior = doc;
-  syncPicked();
-  render();
-}, 250);
+const docInputs = { behavior: ui.behaviorJson, entity: ui.entityJson };
 
-const onEntityInput = debounce(() => {
-  const doc = readDoc(ui.entityJson, ui.entityError, "override/entity");
-  if (!doc) return;
-  state.entity = doc;
-  render();
-}, 250);
+/** Lee los dos editores; evalúa con los que estén válidos y marca el resultado si quedó viejo. */
+function onDocsInput() {
+  const behavior = readDoc(ui.behaviorJson, ui.behaviorError, "override/behavior");
+  const entity = readDoc(ui.entityJson, ui.entityError, "override/entity");
+  if (behavior) {
+    state.behavior = behavior;
+    syncPicked();
+  }
+  if (entity) state.entity = entity;
+  ui.resultPanel.classList.toggle("stale", !behavior || !entity);
+  if (behavior || entity) render();
+  if (state.example === "propio" && behavior && entity) {
+    custom.current = { behavior, entity };
+    saveStored();
+  }
+}
+const onBehaviorInput = debounce(onDocsInput, 250);
+const onEntityInput = debounce(onDocsInput, 250);
 
 /** Conserva lo elegido que sigue existiendo y usa el default en dimensiones nuevas. */
 function syncPicked() {
@@ -182,6 +315,35 @@ function render() {
   renderForm();
   evaluate();
   refreshEditorSelects();
+  renderChecks();
+}
+
+/** Revisa que la entidad y el comportamiento encajen: lo que override() no reclama, pero suele ser un error. */
+function renderChecks() {
+  const { behavior, entity } = state;
+  if (!behavior || !entity) return ui.checks.replaceChildren();
+  const warnings = [];
+  if (entity.behavior !== undefined && entity.behavior !== behavior.id) {
+    warnings.push(`La entidad apunta a "behavior": "${entity.behavior}", pero el comportamiento cargado tiene "id": "${behavior.id}".`);
+  }
+  const defaults = entity.defaults ?? {};
+  (Array.isArray(entity.overrides) ? entity.overrides : []).forEach((o, i) => {
+    const n = `Override #${i + 1}`;
+    for (const [key, value] of Object.entries(o?.when ?? {})) {
+      const d = findDimension(key);
+      if (!d) warnings.push(`${n} usa la dimensión "${key}", que no existe en el comportamiento: nunca se cumplirá.`);
+      else if (d.behavior === "customize") warnings.push(`${n} usa "${key}" en when, pero es una dimensión customize: no cambia valores.`);
+      else if ((!d.type || d.type === "literal") && !(d.options ?? []).some((opt) => opt.value === value)) {
+        warnings.push(`${n}: "${key}" no tiene la opción "${value}": nunca se cumplirá.`);
+      }
+    }
+    for (const key of Object.keys(o?.values ?? {})) {
+      if (!(key in defaults)) warnings.push(`${n} cambia "${key}", que no está en defaults: solo aparecerá cuando el override se cumpla.`);
+    }
+  });
+  ui.checks.replaceChildren(...(warnings.length
+    ? warnings.map((w) => el("li", "warn", `⚠ ${w}`))
+    : [el("li", "ok", `✓ La entidad «${entity.id ?? "sin id"}» y el comportamiento «${behavior.id ?? "sin id"}» encajan.`)]));
 }
 
 function renderForm() {
@@ -562,18 +724,228 @@ handle(forms.override, (data) => {
   return `${existing ? "Override actualizado" : "Override agregado"}: cuando ${cond}, ${field} → ${JSON.stringify(value)}.`;
 });
 
-$("#reset").addEventListener("click", () => loadExample(state.example).then(() => setStatus("Ejemplo restablecido.")));
+$("#reset").addEventListener("click", () =>
+  loadExample(state.example, { fresh: true }).then(() =>
+    setDocsStatus(state.example === "propio" ? "Documentos restablecidos a como los abriste." : "Ejemplo restablecido.")));
 
 async function copy(text, what) {
   try {
     await navigator.clipboard.writeText(text);
-    setStatus(`${what} copiado al portapapeles.`);
+    setDocsStatus(`${what} copiado al portapapeles.`);
   } catch {
-    setStatus("No se pudo copiar. Selecciona el texto del documento y cópialo a mano.", "bad");
+    setDocsStatus("No se pudo copiar. Selecciona el texto y cópialo a mano.", "bad");
   }
 }
-$("#copy-entity").addEventListener("click", () => copy(ui.entityJson.value, "Documento de entidad"));
-$("#copy-behavior").addEventListener("click", () => copy(ui.behaviorJson.value, "Documento de comportamiento"));
+
+function setDocsStatus(text, kind = "ok") {
+  ui.docsStatus.textContent = text;
+  ui.docsStatus.className = `docs-status ${kind}`;
+}
+
+// ---------- Abrir, arrastrar y soltar archivos ----------
+
+const SLOT_OF = { "override/behavior": "behavior", "override/entity": "entity" };
+const SLOT_NAMES = { behavior: "comportamiento", entity: "entidad" };
+
+/** Lee archivos (o texto arrastrado) y los reparte por kind entre los dos editores. */
+async function importSources(sources, target) {
+  const found = {};
+  const notes = [];
+  for (const { name, text } of sources) {
+    let parsed;
+    try {
+      parsed = parseJson(text);
+    } catch (e) {
+      // JSON roto: si hay un editor de destino, se deja ahí para corregirlo en vivo.
+      if (target && sources.length === 1) {
+        docInputs[target].value = text;
+        flash(target);
+        onDocsInput();
+        setDocsStatus(`${name} no es JSON válido; quedó en el editor de ${SLOT_NAMES[target]} para que lo corrijas.`, "warn");
+        return;
+      }
+      notes.push(`${name}: JSON inválido (${e.message})`);
+      continue;
+    }
+    // Acepta un documento, una lista de documentos o { behavior, entity }.
+    const docs = Array.isArray(parsed) ? parsed
+      : parsed && !parsed.kind && parsed.behavior && parsed.entity && typeof parsed.behavior === "object" ? [parsed.behavior, parsed.entity]
+      : [parsed];
+    for (const doc of docs) {
+      const slot = SLOT_OF[detectKind(doc)] ?? (docs.length === 1 && target) ?? null;
+      if (!slot) {
+        notes.push(`${name}: no se reconoce si es comportamiento o entidad (falta "kind")`);
+        continue;
+      }
+      if (!doc.kind) doc.kind = Object.keys(SLOT_OF).find((k) => SLOT_OF[k] === slot);
+      found[slot] = { doc, name };
+    }
+  }
+  if (!found.behavior && !found.entity) {
+    setDocsStatus(notes.join(". ") || "No se encontró ningún documento.", "bad");
+    return;
+  }
+  const behavior = found.behavior?.doc ?? state.behavior;
+  const entity = found.entity?.doc ?? state.entity;
+  delete behavior.$schema;
+  delete entity.$schema;
+  custom.original = structuredClone({ behavior, entity });
+  custom.current = null;
+  saveStored();
+  ui.propioTab.hidden = false;
+  await loadExample("propio");
+  for (const slot of Object.keys(found)) flash(slot);
+  const loaded = Object.entries(found).map(([slot, f]) => `${f.name} → ${SLOT_NAMES[slot]}`).join(", ");
+  setDocsStatus([`Cargado: ${loaded}.`, ...notes].join(" "), notes.length ? "warn" : "ok");
+}
+
+function flash(slot) {
+  const panel = $(`.doc-panel[data-doc="${slot}"]`);
+  panel.classList.remove("flash");
+  void panel.offsetWidth;
+  panel.classList.add("flash");
+}
+
+const readFiles = (files) => Promise.all([...files].map(async (f) => ({ name: f.name, text: await f.text() })));
+
+let openTarget = null;
+$("#open-files").addEventListener("click", () => { openTarget = null; ui.fileInput.click(); });
+ui.fileInput.addEventListener("change", async () => {
+  const files = ui.fileInput.files;
+  if (files.length) await importSources(await readFiles(files), openTarget).catch((e) => setDocsStatus(e.message, "bad"));
+  ui.fileInput.value = "";
+});
+
+// Arrastrar: el overlay aparece en los dos editores; soltar sobre uno lo usa como destino.
+let dragDepth = 0;
+const hasPayload = (e) => [...(e.dataTransfer?.types ?? [])].some((t) => t === "Files" || t === "text/plain");
+ui.demo.addEventListener("dragenter", (e) => {
+  if (!hasPayload(e)) return;
+  dragDepth++;
+  ui.demo.classList.add("dragging");
+});
+ui.demo.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) ui.demo.classList.remove("dragging");
+});
+ui.demo.addEventListener("dragover", (e) => {
+  if (!hasPayload(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  const panel = e.target.closest?.(".doc-panel");
+  $$(".doc-panel", ui.demo).forEach((p) => p.classList.toggle("drop-target", p === panel));
+});
+ui.demo.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  ui.demo.classList.remove("dragging");
+  $$(".doc-panel", ui.demo).forEach((p) => p.classList.remove("drop-target"));
+  const target = e.target.closest?.(".doc-panel")?.dataset.doc ?? null;
+  const files = e.dataTransfer.files;
+  const sources = files.length
+    ? await readFiles(files)
+    : [{ name: "El texto arrastrado", text: e.dataTransfer.getData("text/plain") }];
+  importSources(sources, target).catch((err) => setDocsStatus(err.message, "bad"));
+});
+// Evita que el navegador abra el archivo si se suelta fuera de la demo.
+window.addEventListener("dragover", (e) => { if (!ui.demo.contains(e.target)) e.preventDefault(); });
+window.addEventListener("drop", (e) => { if (!ui.demo.contains(e.target)) e.preventDefault(); });
+
+// Acciones de cada editor.
+$$(".doc-panel", ui.demo).forEach((panel) => {
+  const slot = panel.dataset.doc;
+  const area = docInputs[slot];
+  panel.querySelector(".doc-actions").addEventListener("click", (e) => {
+    const action = e.target.closest("button")?.dataset.action;
+    if (action === "open") {
+      openTarget = slot;
+      ui.fileInput.click();
+    } else if (action === "format") {
+      try {
+        area.value = JSON.stringify(parseJson(area.value), null, 2);
+        onDocsInput();
+        setDocsStatus(`JSON de ${SLOT_NAMES[slot]} formateado.`);
+      } catch (err) {
+        onDocsInput();
+        setDocsStatus(`No se puede formatear: el JSON de ${SLOT_NAMES[slot]} tiene errores.`, "bad");
+      }
+    } else if (action === "download") {
+      let name = slot;
+      try { name = parseJson(area.value).id || slot; } catch {}
+      const url = URL.createObjectURL(new Blob([area.value.endsWith("\n") ? area.value : area.value + "\n"], { type: "application/json" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: `${slug(name) || slot}.json` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } else if (action === "copy") {
+      copy(area.value, `Documento de ${SLOT_NAMES[slot]}`);
+    }
+  });
+  // Tab inserta dos espacios (Esc y luego Tab sale del editor).
+  let escaped = false;
+  area.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { escaped = true; return; }
+    if (e.key !== "Tab" || e.shiftKey || escaped || e.ctrlKey || e.metaKey || e.altKey) { escaped = false; return; }
+    e.preventDefault();
+    area.setRangeText("  ", area.selectionStart, area.selectionEnd, "end");
+    area.dispatchEvent(new Event("input"));
+  });
+});
+
+// ---------- Compartir por enlace ----------
+// Los dos documentos y lo elegido viajan comprimidos en ?demo=… (deflate + base64url).
+
+async function encodeShare(data) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"));
+  const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+  let bin = "";
+  for (const b of buf) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function decodeShare(text) {
+  const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return JSON.parse(await new Response(stream).text());
+}
+
+$("#share").addEventListener("click", async () => {
+  if (!state.behavior || !state.entity) return;
+  try {
+    const code = await encodeShare({ behavior: state.behavior, entity: state.entity, picked: state.picked });
+    const url = new URL(location.href);
+    url.search = `?demo=${code}`;
+    url.hash = "demo";
+    await copy(url.href, "Enlace");
+  } catch (e) {
+    setDocsStatus(`No se pudo crear el enlace: ${e.message}`, "bad");
+  }
+});
+
+async function loadShared() {
+  const code = new URLSearchParams(location.search).get("demo");
+  if (!code) return false;
+  try {
+    const { behavior, entity, picked } = await decodeShare(code);
+    if (detectKind(behavior) !== "override/behavior" || detectKind(entity) !== "override/entity") throw new Error("el enlace no trae los dos documentos");
+    custom.original = { behavior, entity };
+    custom.current = null;
+    saveStored();
+    ui.propioTab.hidden = false;
+    await loadExample("propio");
+    if (picked && typeof picked === "object") {
+      state.picked = picked;
+      syncPicked();
+      render();
+    }
+    setDocsStatus("Documentos cargados desde el enlace compartido.");
+  } catch (e) {
+    await loadExample(state.example);
+    setDocsStatus(`No se pudo leer el enlace compartido: ${e.message}`, "bad");
+  }
+  return true;
+}
 
 // ---------- Navegación ----------
 
@@ -645,7 +1017,9 @@ const observer = new IntersectionObserver((entries) => {
 }, { rootMargin: "-70px 0px -70% 0px" });
 links.forEach((_, id) => { const s = document.getElementById(id); if (s) observer.observe(s); });
 
-loadExample(state.example)
+if (custom.original) ui.propioTab.hidden = false;
+loadShared()
+  .then((shared) => (shared ? undefined : loadExample(state.example)))
   .then(() => {
     // La demo cambia de alto al cargar: vuelve a ir al ancla pedida en la URL.
     if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();

@@ -531,23 +531,69 @@ override(entity, { ...behavior, dimensions: [{ ...sku, type: prefijo }] }, { sku
 
       <section id="demo">
         <h2>Demo</h2>
-        <p>Elige un ejemplo y cambia las opciones del formulario. El formulario se genera a partir del documento de comportamiento, y el resultado se calcula en vivo con <code>override()</code> de <strong>override.js</strong>. También puedes editar los dos documentos JSON directamente.</p>
+        <p>Una herramienta para evaluar overrides en vivo. Arrastra un JSON de comportamiento y otro de entidad (o edítalos directamente), elige las opciones del formulario y mira el resultado de <code>override()</code> de <strong>override.js</strong> al instante. También puedes partir de un ejemplo.</p>
 
         <div class="demo" id="demo-app">
           <div class="tabs" role="tablist">
             <button type="button" role="tab" data-example="hamburguesa" aria-selected="true">Hamburguesa clásica</button>
             <button type="button" role="tab" data-example="polera">Polera básica</button>
             <button type="button" role="tab" data-example="libre">Editor libre</button>
+            <button type="button" role="tab" data-example="propio" hidden>Tus documentos</button>
           </div>
           <p class="example-hint" id="example-hint"></p>
+
+          <div class="docs-toolbar">
+            <button type="button" class="button primary" id="open-files">Abrir archivos JSON…</button>
+            <input type="file" id="file-input" accept=".json,.jsonc,application/json" multiple hidden>
+            <button type="button" class="button" id="share">Copiar enlace para compartir</button>
+            <button type="button" class="button" id="reset">Restablecer</button>
+            <span class="muted">o arrastra uno o dos archivos JSON sobre los editores: se reconoce cuál es comportamiento y cuál entidad por su <code>kind</code>.</span>
+          </div>
+          <p class="docs-status" id="docs-status" role="status" aria-live="polite"></p>
+
+          <div class="demo-grid docs">
+            <div class="panel doc-panel" data-doc="behavior">
+              <div class="doc-head">
+                <h3>Comportamiento <span class="muted">override/behavior</span></h3>
+                <div class="doc-actions">
+                  <button type="button" class="mini" data-action="open" title="Abrir un archivo en este editor">Abrir</button>
+                  <button type="button" class="mini" data-action="format" title="Formatear el JSON">Formatear</button>
+                  <button type="button" class="mini" data-action="download" title="Descargar como .json">Descargar</button>
+                  <button type="button" class="mini" data-action="copy" id="copy-behavior" title="Copiar al portapapeles">Copiar</button>
+                </div>
+              </div>
+              <div class="drop-zone">
+                <textarea id="behavior-json" spellcheck="false" aria-label="Documento de comportamiento"></textarea>
+                <div class="drop-overlay" aria-hidden="true">Suelta aquí el JSON del comportamiento</div>
+              </div>
+              <p class="json-error" id="behavior-error" role="alert"></p>
+            </div>
+            <div class="panel doc-panel" data-doc="entity">
+              <div class="doc-head">
+                <h3>Entidad <span class="muted">override/entity</span></h3>
+                <div class="doc-actions">
+                  <button type="button" class="mini" data-action="open" title="Abrir un archivo en este editor">Abrir</button>
+                  <button type="button" class="mini" data-action="format" title="Formatear el JSON">Formatear</button>
+                  <button type="button" class="mini" data-action="download" title="Descargar como .json">Descargar</button>
+                  <button type="button" class="mini" data-action="copy" id="copy-entity" title="Copiar al portapapeles">Copiar</button>
+                </div>
+              </div>
+              <div class="drop-zone">
+                <textarea id="entity-json" spellcheck="false" aria-label="Documento de entidad"></textarea>
+                <div class="drop-overlay" aria-hidden="true">Suelta aquí el JSON de la entidad</div>
+              </div>
+              <p class="json-error" id="entity-error" role="alert"></p>
+            </div>
+          </div>
+          <ul class="checks" id="docs-checks" aria-live="polite"></ul>
 
           <div class="demo-grid">
             <div class="panel">
               <h3>Formulario <span class="muted">generado desde el comportamiento</span></h3>
               <form id="variation-form" autocomplete="off"></form>
             </div>
-            <div class="panel">
-              <h3>Resultado</h3>
+            <div class="panel" id="result-panel">
+              <h3>Resultado <span class="muted stale-note">último resultado válido: corrige el JSON para actualizar</span></h3>
               <div id="result"></div>
             </div>
           </div>
@@ -563,22 +609,9 @@ override(entity, { ...behavior, dimensions: [{ ...sku, type: prefijo }] }, { sku
             <pre class="output"><code id="output"></code></pre>
           </details>
 
-          <div class="demo-grid">
-            <div class="panel">
-              <h3>Comportamiento <span class="muted">override/behavior</span></h3>
-              <textarea id="behavior-json" spellcheck="false" aria-label="Documento de comportamiento"></textarea>
-              <p class="json-error" id="behavior-error" role="alert"></p>
-            </div>
-            <div class="panel">
-              <h3>Entidad <span class="muted">override/entity</span></h3>
-              <textarea id="entity-json" spellcheck="false" aria-label="Documento de entidad"></textarea>
-              <p class="json-error" id="entity-error" role="alert"></p>
-            </div>
-          </div>
-
           <section id="editor" class="panel editor">
             <h3>Editor libre</h3>
-            <p class="muted">Agrega dimensiones, opciones, campos y overrides propios. Cada cambio se escribe en los documentos JSON de arriba y se evalúa al instante. Funciona sobre cualquier ejemplo; la pestaña «Editor libre» parte desde cero.</p>
+            <p class="muted">Agrega dimensiones, opciones, campos y overrides propios. Cada cambio se escribe en los documentos JSON de más arriba y se evalúa al instante. Funciona sobre cualquier ejemplo; la pestaña «Editor libre» parte desde cero.</p>
             <div class="editor-grid">
               <form id="add-dimension">
                 <h4>Nueva dimensión</h4>
@@ -638,11 +671,6 @@ override(entity, { ...behavior, dimensions: [{ ...sku, type: prefijo }] }, { sku
               </form>
             </div>
             <p class="editor-status" id="editor-status" role="status"></p>
-            <div class="editor-actions">
-              <button type="button" class="button" id="reset">Restablecer ejemplo</button>
-              <button type="button" class="button" id="copy-entity">Copiar entidad</button>
-              <button type="button" class="button" id="copy-behavior">Copiar comportamiento</button>
-            </div>
           </section>
         </div>
       </section>
