@@ -70,6 +70,36 @@ En un CMS, `locale` y `region` pueden ser dimensiones: una dimensión `locale` c
 
 ### Ejemplo: una tienda de poleras
 
+Un caso de uso común, contado desde cero. Partes desarrollando una tienda de ropa y empiezas a construir tu galería.
+
+**1. Los productos.** Tienes varios productos y cada uno tiene un nombre: «Camisa básica», «Camisa plus». Primera columna: `nombre`.
+
+**2. Los colores.** La camisa básica y la camisa plus vienen en distintos colores. Segunda columna: `color`.
+
+**3. Las tallas.** Cada camisa también tiene tallas. Tercera columna: `talla`.
+
+**4. El SKU.** No se nos puede olvidar el SKU. Al principio la tienda usa el mismo SKU para todos los colores, aunque en el futuro eso va a cambiar. No importa: una columna `sku` con el mismo valor para todos.
+
+**5. Las imágenes.** Al principio hay una sola imagen. Después marketing quiere una galería, y pasamos a una columna para la imagen referencial, una columna por cada foto de la galería, una columna especial por si hay video y otra por si hay una imagen 3D.
+
+**6. La descripción.** Otra columna más.
+
+Y así construimos una tabla que parece perfecta para soportar nuestras camisetas.
+
+Pero la tienda quiere vender también juguetes. O mejor aún, una aspiradora. La aspiradora puede tener color, pero no tiene tallas ni SKU distintos por variante: es un solo elemento. Las celdas que no aplican quedan vacías, `null`, y decidimos que la aplicación se las arregle al renderizar.
+
+Luego llega una batería, un cargador portátil. Es un producto mucho más técnico, y nos piden una columna para el voltaje.
+
+Así se complejiza la base de datos de una tienda. Cada categoría nueva agrega columnas que casi todo el resto de los productos deja vacías, y cada variante agrega filas.
+
+#### Lo que realmente necesita la base de datos
+
+Al mirar esa tabla con calma, aparece algo: lo realmente útil para el sistema no son las personalizaciones. Es el `id`, porque lo usamos para todo; el `sku`, el `titulo` y la `categoria`. Todo lo demás (colores, tallas, galería, video, 3D, voltaje) es personalización de un producto concreto.
+
+Aquí es donde override.json agarra fuerza: **esa personalización se va a un lugar distinto.** La base de datos guarda solo lo que sirve para buscar y relacionar, y el detalle de cada producto vive en un documento override. Ahí cada producto declara sus propios campos y cómo cambian con cada variación, sin que la tabla tenga que conocerlos.
+
+En la práctica, para las poleras de la tienda:
+
 | Modelo tradicional (una fila por variante) | Modelo override |
 | --- | --- |
 | `polera-basica-blanco-S`, `polera-basica-blanco-M`, `polera-basica-negro-S`, … 3 colores × 5 tallas = 15 filas, con precio, título e imagen repetidos. | 1 fila: `polera-basica`. Sus valores por defecto y sus overrides (qué cambia con cada talla o color) están en un documento de entidad. |
