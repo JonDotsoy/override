@@ -1,4 +1,4 @@
-// Demo y editor libre de la documentación de override.json.
+// Demo en vivo de la documentación de override.json.
 // La evaluación la hace override.js, compilado para el navegador en lib/override.js
 // por .github/pages/build.sh a partir de packages/override/src/override.ts.
 import { override, matcherFor, defaultMatchers } from "./lib/override.js";
@@ -19,7 +19,7 @@ const EXAMPLES = {
     hint: "El color cambia título, tono, imagen y galería; la talla XL cambia precio, stock y combina la ficha técnica. Prueba negro + S: el override más específico deja el stock en 0.",
   },
   libre: {
-    hint: "Un documento mínimo para empezar. Usa el editor libre de abajo para agregar tus propias dimensiones, opciones, campos y overrides.",
+    hint: "Un documento mínimo para empezar: edita los dos JSON para agregar tus propias dimensiones, opciones, campos y overrides.",
     docs: () => ({
       behavior: {
         kind: "override/behavior",
@@ -56,7 +56,7 @@ const EXAMPLES = {
 const STORE_KEY = "override-demo:propio";
 const custom = loadStored();
 EXAMPLES.propio = {
-  hint: "Tus documentos. Edítalos, arrastra otro archivo encima o usa el editor libre; «Restablecer» vuelve a como los abriste.",
+  hint: "Tus documentos. Edítalos o arrastra otro archivo encima; «Restablecer» vuelve a como los abriste.",
   docs: () => structuredClone(custom.current ?? custom.original),
 };
 
@@ -72,7 +72,6 @@ function saveStored() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(custom)); } catch {}
 }
 
-const NUMERIC = new Set(["money", "number", "integer"]);
 // El formato no declara tipos: la página deduce cómo mostrar cada clave por su nombre y su valor.
 const PRICE_KEYS = ["precio", "price"];
 const COLOR_KEYS = ["tono", "color"];
@@ -99,7 +98,6 @@ const ui = {
   entityJson: $("#entity-json"),
   behaviorError: $("#behavior-error"),
   entityError: $("#entity-error"),
-  status: $("#editor-status"),
   docsStatus: $("#docs-status"),
   checks: $("#docs-checks"),
   resultPanel: $("#result-panel"),
@@ -130,7 +128,6 @@ async function loadExample(name, { fresh = false } = {}) {
   state.picked = {};
   syncPicked();
   writeDocs();
-  setStatus("");
   setDocsStatus("");
 }
 
@@ -314,7 +311,6 @@ const optionLabel = (d, value) => d?.options?.find((o) => o.value === value)?.la
 function render() {
   renderForm();
   evaluate();
-  refreshEditorSelects();
   renderChecks();
 }
 
@@ -350,7 +346,7 @@ function renderForm() {
   ui.form.replaceChildren();
   const dims = dimensions();
   if (dims.length === 0) {
-    ui.form.innerHTML = `<p class="empty">El comportamiento no tiene dimensiones. Agrega una con el editor libre.</p>`;
+    ui.form.innerHTML = `<p class="empty">El comportamiento no tiene dimensiones. Agrega una en el JSON del comportamiento.</p>`;
     return;
   }
   for (const d of dims) {
@@ -541,189 +537,6 @@ function el(tag, className, text) {
   return node;
 }
 
-// ---------- Editor libre ----------
-
-const forms = {
-  dimension: $("#add-dimension"),
-  option: $("#add-option"),
-  field: $("#add-field"),
-  override: $("#add-override"),
-};
-
-const slug = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-
-function setStatus(text, kind = "ok") {
-  ui.status.textContent = text;
-  ui.status.className = `editor-status ${kind}`;
-}
-
-function fillSelect(select, items, { empty } = {}) {
-  const prev = select.value;
-  select.replaceChildren();
-  if (empty) select.append(new Option(empty, ""));
-  for (const [value, label] of items) select.append(new Option(label, value));
-  if ([...select.options].some((o) => o.value === prev)) select.value = prev;
-}
-
-function refreshEditorSelects() {
-  const dims = dimensions();
-  const all = dims.map((d) => [d.key, d.label ?? d.key]);
-  // Una dimensión customize no puede aparecer en when.
-  const conditional = dims.filter((d) => d.behavior !== "customize").map((d) => [d.key, d.label ?? d.key]);
-  fillSelect(forms.option.elements.dimension, all);
-  fillSelect(forms.override.elements.dimension, conditional);
-  fillSelect(forms.override.elements.dimension2, conditional, { empty: "—" });
-  fillSelect(forms.override.elements.field, Object.keys(state.entity?.defaults ?? {}).map((k) => [k, k]));
-  refreshOptionSelects();
-}
-
-function refreshOptionSelects() {
-  const f = forms.override.elements;
-  const opts = (key) => (findDimension(key)?.options ?? []).map((o) => [o.value, o.label ?? o.value]);
-  fillSelect(f.option, opts(f.dimension.value));
-  fillSelect(f.option2, opts(f.dimension2.value), { empty: "—" });
-}
-
-forms.override.elements.dimension.addEventListener("change", refreshOptionSelects);
-forms.override.elements.dimension2.addEventListener("change", refreshOptionSelects);
-
-/** Convierte lo escrito en el editor al tipo de la clave. */
-function parseValue(raw, type) {
-  const text = raw.trim();
-  if (NUMERIC.has(type)) {
-    const n = Number(text.replace(",", "."));
-    if (!Number.isFinite(n)) throw new Error(`"${text}" no es un número`);
-    if (type === "integer" && !Number.isInteger(n)) throw new Error(`"${text}" no es un entero`);
-    return n;
-  }
-  if (type === "boolean") {
-    if (/^(true|sí|si)$/i.test(text)) return true;
-    if (/^(false|no)$/i.test(text)) return false;
-    throw new Error("usa true o false");
-  }
-  if (type === "list" || type === "object") {
-    const v = JSON.parse(text);
-    if (type === "list" && !Array.isArray(v)) throw new Error("se esperaba una lista JSON, por ejemplo [\"a\", \"b\"]");
-    if (type === "object" && (v === null || typeof v !== "object" || Array.isArray(v))) throw new Error("se esperaba un objeto JSON");
-    return v;
-  }
-  if (type) return text.startsWith('"') ? JSON.parse(text) : text;
-  // Sin tipo declarado: JSON si se puede, si no, texto.
-  try { return JSON.parse(text); } catch { return text; }
-}
-
-function inferType(key) {
-  const v = state.entity.defaults?.[key];
-  if (typeof v === "number") return "number";
-  if (typeof v === "boolean") return "boolean";
-  if (Array.isArray(v)) return "list";
-  if (v && typeof v === "object") return "object";
-  return "text";
-}
-
-function handle(form, fn) {
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (!state.behavior || !state.entity) return;
-    try {
-      const message = fn(new FormData(form));
-      writeDocs();
-      setStatus(message, "ok");
-      form.querySelectorAll("input:not([type=checkbox]):not([type=number])").forEach((i) => { i.value = ""; });
-    } catch (err) {
-      setStatus(err.message, "bad");
-    }
-  });
-}
-
-handle(forms.dimension, (data) => {
-  const key = slug(String(data.get("key")));
-  if (!key) throw new Error("La clave de la dimensión es obligatoria.");
-  if (findDimension(key)) throw new Error(`Ya existe una dimensión "${key}".`);
-  const labels = String(data.get("options")).split(",").map((s) => s.trim()).filter(Boolean);
-  const options = [];
-  for (const label of labels) {
-    const value = slug(label);
-    if (value && !options.some((o) => o.value === value)) options.push({ value, label });
-  }
-  if (options.length === 0) throw new Error("Agrega al menos una opción, separadas por coma.");
-  const behavior = String(data.get("behavior"));
-  const min = Number(data.get("min"));
-  const max = Number(data.get("max"));
-  if (!(min >= 0 && max >= 1 && min <= max)) throw new Error("Revisa mínimo y máximo: 0 ≤ mín ≤ máx y máx ≥ 1.");
-  if (max > options.length) throw new Error(`El máximo (${max}) supera la cantidad de opciones (${options.length}).`);
-  const dimension = {
-    key,
-    label: String(data.get("label")).trim() || key,
-    behavior,
-    min,
-    max,
-    default: options.slice(0, min).map((o) => o.value),
-    options,
-  };
-  state.behavior.dimensions = [...dimensions(), dimension];
-  state.picked[key] = [...dimension.default];
-  return `Dimensión "${key}" agregada con ${options.length} opciones.`;
-});
-
-handle(forms.option, (data) => {
-  const d = findDimension(String(data.get("dimension")));
-  if (!d) throw new Error("Elige una dimensión.");
-  const label = String(data.get("label")).trim();
-  const value = slug(String(data.get("value"))) || slug(label);
-  if (!value) throw new Error("El valor de la opción es obligatorio.");
-  if (d.options.some((o) => o.value === value)) throw new Error(`"${d.key}" ya tiene la opción "${value}".`);
-  const option = { value, label: label || String(data.get("value")).trim() };
-  if (!data.get("available")) option.available = false;
-  d.options.push(option);
-  return `Opción "${value}" agregada a "${d.key}".`;
-});
-
-handle(forms.field, (data) => {
-  const key = slug(String(data.get("key")));
-  if (!key) throw new Error("La clave del campo es obligatoria.");
-  const entity = state.entity;
-  entity.defaults ??= {};
-  if (key in entity.defaults) throw new Error(`El campo "${key}" ya existe en defaults.`);
-  const type = String(data.get("type"));
-  const value = parseValue(String(data.get("value")), type);
-  entity.defaults[key] = value;
-  return `Campo "${key}" (${type}) agregado a defaults.`;
-});
-
-handle(forms.override, (data) => {
-  const dim = String(data.get("dimension"));
-  const opt = String(data.get("option"));
-  if (!dim || !opt) throw new Error("Elige la dimensión y la opción de la condición.");
-  const when = { [dim]: opt };
-  const dim2 = String(data.get("dimension2") ?? "");
-  const opt2 = String(data.get("option2") ?? "");
-  if (dim2 && opt2) {
-    if (dim2 === dim) throw new Error("Las dos condiciones usan la misma dimensión.");
-    when[dim2] = opt2;
-  }
-  const field = String(data.get("field"));
-  if (!field) throw new Error("Agrega primero un campo en defaults.");
-  const value = parseValue(String(data.get("value")), inferType(field));
-
-  const entity = state.entity;
-  entity.overrides ??= [];
-  const sameWhen = (w) => Object.keys(w).length === Object.keys(when).length && Object.entries(when).every(([k, v]) => w[k] === v);
-  const existing = entity.overrides.find((o) => sameWhen(o.when));
-  if (existing) existing.values[field] = value;
-  else entity.overrides.push({ when, values: { [field]: value } });
-
-  // Elige las opciones de la condición para ver el efecto en el resultado.
-  for (const [k, v] of Object.entries(when)) {
-    const d = findDimension(k);
-    const current = state.picked[k] ?? [];
-    if (current.includes(v)) continue;
-    state.picked[k] = d.max === 1 ? [v] : current.length < d.max ? [...current, v] : current;
-  }
-  const cond = Object.entries(when).map(([k, v]) => `${k} = ${v}`).join(" y ");
-  return `${existing ? "Override actualizado" : "Override agregado"}: cuando ${cond}, ${field} → ${JSON.stringify(value)}.`;
-});
-
 $("#reset").addEventListener("click", () =>
   loadExample(state.example, { fresh: true }).then(() =>
     setDocsStatus(state.example === "propio" ? "Documentos restablecidos a como los abriste." : "Ejemplo restablecido.")));
@@ -741,6 +554,8 @@ function setDocsStatus(text, kind = "ok") {
   ui.docsStatus.textContent = text;
   ui.docsStatus.className = `docs-status ${kind}`;
 }
+
+const slug = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 // ---------- Abrir, arrastrar y soltar archivos ----------
 
